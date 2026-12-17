@@ -831,7 +831,8 @@ class MainActivity : Activity() {
                     val arr = JSONObject(resp).optJSONArray("results") ?: JSONArray()
                     names = (0 until arr.length()).map { arr.optString(it) }
                 } else error = "Ошибка сервера (HTTP $code)"
-            } catch (e: Exception) { error = "Нет сети" }
+                       } catch (e: Exception) { error = "Ошибка: ${e.message}" }
+
             runOnUiThread {
                 box.removeAllViews()
                 if (error != null) {
