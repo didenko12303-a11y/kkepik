@@ -2,10 +2,13 @@ package com.example.kkepik
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.DatePickerDialog
+import android.graphics.Color
 import android.os.Bundle
-import android.widget.Button
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
@@ -21,162 +24,463 @@ import java.util.Locale
 class MainActivity : Activity() {
 
     private val base = "https://kkepik.rub1kub.ru/api/v2"
-    private lateinit var editGroup: EditText
-    private lateinit var textStatus: TextView
-    private lateinit var textResult: TextView
+
+    // Стандартные времена начала пар (звонки). Пары нумеруются по ним.
+    private val bells = listOf(
+        "08:00", "09:35", "10:25", "12:05", "13:35", "15:15", "16:55"
+    )
+
+    private lateinit var rootLayout: LinearLayout
+    private lateinit var headerTitle: TextView
+    private lateinit var navBar: LinearLayout
+    private lateinit var navHome: TextView
+    private lateinit var navSearch: TextView
+    private lateinit var navDuty: TextView
+    private lateinit var navSettings: TextView
+    private lateinit var screenHome: View
+    private lateinit var screenSearch: View
+    private lateinit var screenDuty: View
+    private lateinit var screenSettings: View
+    private lateinit var tvGroupTitle: TextView
+    private lateinit var bannerQuote: TextView
+    private lateinit var tvDateLabel: TextView
     private lateinit var tvDate: TextView
-    private lateinit var btnAddDuty: Button
+    private lateinit var textStatus: TextView
+    private lateinit var lessonContainer: LinearLayout
+    private lateinit var editSearch: EditText
+    private lateinit var textSearchStatus: TextView
+    private lateinit var favContainer: LinearLayout
+    private lateinit var chipGroups: TextView
+    private lateinit var chipTeachers: TextView
+    private lateinit var chipRooms: TextView
+    private lateinit var dutyGroup: TextView
+    private lateinit var dutyContainer: LinearLayout
+    private lateinit var editSettingsGroup: EditText
+    private lateinit var btnThemeLight: TextView
+    private lateinit var btnThemeDark: TextView
 
     private var entity: String? = null
     private var date: String = ""
-    private var mode = "schedule"
+    private var searchType = "group"
+    private var isDark = true
+    private var currentScreen = "home"
+
+    private val winter = listOf(
+        "Зима — время усердия: знание, как снежный ком, растёт с каждой парой",
+        "Пусть за окном метель, а в голове — порядок",
+        "Зимой темнеет рано, а светит знание"
+    )
+    private val spring = listOf(
+        "Весной оживает всё — и желание учиться тоже",
+        "Каждый день весны — шаг к экзаменам. Иди спокойно",
+        "Рост начинается с малых побегов — с одной выученной темы"
+    )
+    private val summer = listOf(
+        "Лето — время отдыха. Пусть голова отдохнёт, а знания останутся",
+        "Отдыхай с толком: наберись сил для нового учебного года",
+        "Лучшие истории лета — те, что можно рассказать одногруппникам"
+    )
+    private val autumn = listOf(
+        "Осень — пора возвращаться за парту",
+        "Новый семестр — новая возможность",
+        "Листья опадают, а знания — накапливаются"
+    )
+
+    // ---------- тема ----------
+
+    private fun col(light: String, dark: String): Int =
+        Color.parseColor(if (isDark) dark else light)
+
+    private fun cardBgRes() = if (isDark) R.drawable.card_bg else R.drawable.card_bg_light
+    private fun chipBgRes() = if (isDark) R.drawable.chip_bg else R.drawable.chip_bg_light
+    private fun chipActiveRes() = if (isDark) R.drawable.chip_active_bg else R.drawable.chip_active_bg_light
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        editGroup = findViewById(R.id.editGroup)
-        textStatus = findViewById(R.id.textStatus)
-        textResult = findViewById(R.id.textResult)
+        isDark = prefs().getString("theme", "dark") == "dark"
+
+        rootLayout = findViewById(R.id.rootLayout)
+        headerTitle = findViewById(R.id.headerTitle)
+        navBar = findViewById(R.id.navBar)
+        navHome = findViewById(R.id.navHome)
+        navSearch = findViewById(R.id.navSearch)
+        navDuty = findViewById(R.id.navDuty)
+        navSettings = findViewById(R.id.navSettings)
+        screenHome = findViewById(R.id.screenHome)
+        screenSearch = findViewById(R.id.screenSearch)
+        screenDuty = findViewById(R.id.screenDuty)
+        screenSettings = findViewById(R.id.screenSettings)
+        tvGroupTitle = findViewById(R.id.tvGroupTitle)
+        bannerQuote = findViewById(R.id.bannerQuote)
+        tvDateLabel = findViewById(R.id.tvDateLabel)
         tvDate = findViewById(R.id.tvDate)
-        btnAddDuty = findViewById(R.id.btnAddDuty)
+        textStatus = findViewById(R.id.textStatus)
+        lessonContainer = findViewById(R.id.lessonContainer)
+        editSearch = findViewById(R.id.editSearch)
+        textSearchStatus = findViewById(R.id.textSearchStatus)
+        favContainer = findViewById(R.id.favContainer)
+        chipGroups = findViewById(R.id.chipGroups)
+        chipTeachers = findViewById(R.id.chipTeachers)
+        chipRooms = findViewById(R.id.chipRooms)
+        dutyGroup = findViewById(R.id.dutyGroup)
+        dutyContainer = findViewById(R.id.dutyContainer)
+        editSettingsGroup = findViewById(R.id.editSettingsGroup)
+        btnThemeLight = findViewById(R.id.btnThemeLight)
+        btnThemeDark = findViewById(R.id.btnThemeDark)
 
-        val prefs = getSharedPreferences("kkepik", MODE_PRIVATE)
-        entity = prefs.getString("entity", null)
-        date = prefs.getString("last_date", null) ?: today()
-        if (entity != null) editGroup.setText(entity)
-        tvDate.text = human(date)
+        entity = prefs().getString("entity", null)
+        date = prefs().getString("last_date", null) ?: today()
+        editSettingsGroup.setText(entity ?: "")
 
-        findViewById<Button>(R.id.btnFind).setOnClickListener {
-            val q = editGroup.text.toString().trim()
+        navHome.setOnClickListener { showScreen("home") }
+        navSearch.setOnClickListener { showScreen("search") }
+        navDuty.setOnClickListener { showScreen("duty") }
+        navSettings.setOnClickListener { showScreen("settings") }
+
+        chipGroups.setOnClickListener { setSearchType("group") }
+        chipTeachers.setOnClickListener { setSearchType("teacher") }
+        chipRooms.setOnClickListener { setSearchType("room") }
+
+        findViewById<TextView>(R.id.btnFind2).setOnClickListener {
+            val q = editSearch.text.toString().trim()
             if (q.isEmpty()) {
-                Toast.makeText(this, "Введите группу, кабинет или фамилию", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Введите запрос", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            textStatus.text = "Ищу…"
-            textResult.text = ""
+            textSearchStatus.text = "Ищу…"
             Thread { resolve(q) }.start()
         }
-        findViewById<Button>(R.id.btnPrev).setOnClickListener { shift(-1) }
-        findViewById<Button>(R.id.btnNext).setOnClickListener { shift(1) }
-        findViewById<Button>(R.id.btnToday).setOnClickListener { date = today(); refresh() }
-        findViewById<Button>(R.id.btnTomorrow).setOnClickListener { date = shiftDate(today(), 1); refresh() }
-        findViewById<Button>(R.id.btnPickDate).setOnClickListener { pickDate() }
 
-        findViewById<Button>(R.id.btnModeSchedule).setOnClickListener { mode = "schedule"; refresh() }
-        findViewById<Button>(R.id.btnModeDuty).setOnClickListener { mode = "duty"; refresh() }
-        btnAddDuty.setOnClickListener { addDutyDialog() }
+        findViewById<TextView>(R.id.btnPrev).setOnClickListener { shift(-1) }
+        findViewById<TextView>(R.id.btnNext).setOnClickListener { shift(1) }
+        findViewById<TextView>(R.id.btnToday).setOnClickListener { date = today(); refresh() }
+        findViewById<TextView>(R.id.btnAddDuty).setOnClickListener { addDutyDialog() }
 
+        findViewById<TextView>(R.id.btnSaveGroup).setOnClickListener {
+            val g = editSettingsGroup.text.toString().trim()
+            if (g.isEmpty()) {
+                Toast.makeText(this, "Введите номер группы", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            entity = g
+            prefs().edit().putString("entity", g).apply()
+            Toast.makeText(this, "Группа сохранена", Toast.LENGTH_SHORT).show()
+            refresh()
+            showScreen("home")
+        }
+
+        btnThemeLight.setOnClickListener { setTheme(false) }
+        btnThemeDark.setOnClickListener { setTheme(true) }
+
+        findViewById<TextView>(R.id.btnClearCache).setOnClickListener {
+            filesDir.listFiles()?.filter { it.name.startsWith("sched_") }?.forEach { it.delete() }
+            Toast.makeText(this, "Сохранённое расписание удалено", Toast.LENGTH_SHORT).show()
+            refresh()
+        }
+
+        findViewById<TextView>(R.id.btnClearFavs).setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Очистить избранное?")
+                .setPositiveButton("Да") { _, _ ->
+                    prefs().edit().putString("favs", "[]").apply()
+                    renderFavs()
+                    Toast.makeText(this, "Очищено", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Отмена", null)
+                .show()
+        }
+
+        applyTheme()
         refresh()
+    }
+
+    private fun setTheme(dark: Boolean) {
+        if (dark == isDark) return
+        prefs().edit().putString("theme", if (dark) "dark" else "light").apply()
+        recreate()
+    }
+
+    private fun applyTheme() {
+        rootLayout.setBackgroundColor(col("#F2F5F9", "#0D141C"))
+        navBar.setBackgroundColor(col("#FFFFFF", "#16212C"))
+        headerTitle.setTextColor(col("#16212C", "#FFFFFF"))
+        tvGroupTitle.setTextColor(col("#16212C", "#FFFFFF"))
+        tvDateLabel.setTextColor(col("#16212C", "#FFFFFF"))
+        tvDate.setTextColor(col("#5A6B7A", "#8FA3B5"))
+        textStatus.setTextColor(col("#5A6B7A", "#8FA3B5"))
+        textSearchStatus.setTextColor(col("#5A6B7A", "#8FA3B5"))
+        dutyGroup.setTextColor(col("#16212C", "#FFFFFF"))
+        bannerQuote.setTextColor(Color.WHITE)
+        editSearch.setBackgroundResource(cardBgRes())
+        editSearch.setTextColor(col("#16212C", "#FFFFFF"))
+        editSearch.setHintTextColor(col("#5A6B7A", "#8FA3B5"))
+        editSettingsGroup.setBackgroundResource(chipBgRes())
+        editSettingsGroup.setTextColor(col("#16212C", "#FFFFFF"))
+        editSettingsGroup.setHintTextColor(col("#5A6B7A", "#8FA3B5"))
+        updateNav(currentScreen)
+        setSearchType(searchType)
+        updateThemeButtons()
+    }
+
+    private fun updateThemeButtons() {
+        btnThemeLight.setBackgroundResource(if (!isDark) chipActiveRes() else chipBgRes())
+        btnThemeLight.setTextColor(col("#16212C", "#8FA3B5"))
+        btnThemeDark.setBackgroundResource(if (isDark) chipActiveRes() else chipBgRes())
+        btnThemeDark.setTextColor(col("#16212C", "#FFFFFF"))
     }
 
     private fun prefs() = getSharedPreferences("kkepik", MODE_PRIVATE)
 
+    private fun showScreen(name: String) {
+        currentScreen = name
+        screenHome.visibility = if (name == "home") View.VISIBLE else View.GONE
+        screenSearch.visibility = if (name == "search") View.VISIBLE else View.GONE
+        screenDuty.visibility = if (name == "duty") View.VISIBLE else View.GONE
+        screenSettings.visibility = if (name == "settings") View.VISIBLE else View.GONE
+        updateNav(name)
+        if (name == "duty") renderDuties()
+        if (name == "search") renderFavs()
+        if (name == "settings") editSettingsGroup.setText(entity ?: "")
+    }
+
+    private fun updateNav(active: String) {
+        navHome.setTextColor(if (active == "home") col("#C2185B", "#F06292") else col("#5A6B7A", "#8FA3B5"))
+        navSearch.setTextColor(if (active == "search") col("#0288D1", "#4FC3F7") else col("#5A6B7A", "#8FA3B5"))
+        navDuty.setTextColor(if (active == "duty") col("#2E7D32", "#7BD88F") else col("#5A6B7A", "#8FA3B5"))
+        navSettings.setTextColor(if (active == "settings") col("#0288D1", "#4FC3F7") else col("#5A6B7A", "#8FA3B5"))
+    }
+
+    private fun setSearchType(t: String) {
+        searchType = t
+        chipGroups.setBackgroundResource(if (t == "group") chipActiveRes() else chipBgRes())
+        chipGroups.setTextColor(col("#16212C", if (t == "group") "#FFFFFF" else "#8FA3B5"))
+        chipTeachers.setBackgroundResource(if (t == "teacher") chipActiveRes() else chipBgRes())
+        chipTeachers.setTextColor(col("#16212C", if (t == "teacher") "#FFFFFF" else "#8FA3B5"))
+        chipRooms.setBackgroundResource(if (t == "room") chipActiveRes() else chipBgRes())
+        chipRooms.setTextColor(col("#16212C", if (t == "room") "#FFFFFF" else "#8FA3B5"))
+        editSearch.hint = when (t) {
+            "group" -> "Номер группы"
+            "teacher" -> "Фамилия преподавателя"
+            else -> "Номер аудитории"
+        }
+    }
+
+    // ---------- кэш (офлайн) ----------
+
+    private fun cacheFile(ent: String, d: String): File {
+        val safe = ent.replace(Regex("[^A-Za-z0-9А-Яа-яЁё_-]"), "_")
+        return File(filesDir, "sched_${safe}_$d.json")
+    }
+
+    private fun saveCache(ent: String, d: String, json: String) {
+        try { cacheFile(ent, d).writeText(json) } catch (e: Exception) { /* игнорируем */ }
+    }
+
+    private fun readCache(ent: String, d: String): String? {
+        val f = cacheFile(ent, d)
+        return if (f.exists()) try { f.readText() } catch (e: Exception) { null } else null
+    }
+
+    // ---------- загрузка расписания ----------
+
     private fun refresh() {
         prefs().edit().putString("last_date", date).apply()
+        val ent = entity
+        if (ent == null) {
+            tvGroupTitle.text = "Выберите группу"
+            textStatus.text = "Откройте «Поиск» или «Настройки» и укажите свою группу"
+            lessonContainer.removeAllViews()
+            return
+        }
+        tvGroupTitle.text = ent
+        tvDateLabel.text = relativeDay()
         tvDate.text = human(date)
-        btnAddDuty.visibility = if (mode == "duty") Button.VISIBLE else Button.GONE
-        val ent = entity ?: run {
-            textStatus.text = "Сначала найдите группу"
-            return
-        }
-        if (mode == "duty") {
-            textStatus.text = "Дежурства — $ent"
-            textResult.text = dutiesText(ent)
-            return
-        }
+        bannerQuote.text = seasonQuote()
         textStatus.text = "Загружаю расписание…"
-        textResult.text = ""
+        textStatus.setTextColor(col("#5A6B7A", "#8FA3B5"))
+        lessonContainer.removeAllViews()
+
+        // Сразу показываем сохранённую копию, если она есть
+        val cached = readCache(ent, date)
+        if (cached != null) {
+            try {
+                renderLessons(extractPairs(JSONObject(cached), date))
+                textStatus.text = "Сохранённая копия (обновляю…)"
+            } catch (e: Exception) { /* кэш битый — просто грузим заново */ }
+        }
+
         Thread {
             try {
                 val url = "$base/schedule?entity_type=group&entity=${URLEncoder.encode(ent, "UTF-8")}&date=$date"
                 val (code, resp) = httpGet(url)
-                if (code != 200) { ui("Ошибка сервера (HTTP $code)"); return@Thread }
-                val text = render(JSONObject(resp), date)
-                runOnUiThread { textStatus.text = "$ent — ${human(date)}"; textResult.text = text }
-            } catch (e: Exception) { ui("Сеть недоступна: ${e.message}") }
+                if (code != 200) {
+                    runOnUiThread {
+                        if (cached == null) textStatus.text = "Ошибка сервера (HTTP $code)"
+                        else textStatus.text = "Нет сети — показано сохранённое расписание"
+                    }
+                    return@Thread
+                }
+                saveCache(ent, date, resp)
+                runOnUiThread {
+                    renderLessons(extractPairs(JSONObject(resp), date))
+                    textStatus.text = "Обновлено"
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (cached == null) textStatus.text = "Сеть недоступна: ${e.message}"
+                    else textStatus.text = "Нет сети — показано сохранённое расписание"
+                }
+            }
         }.start()
     }
 
-    private fun resolve(query: String) {
-        try {
-            val (code, resp) = httpGet("$base/resolve?entity_type=group&query=${URLEncoder.encode(query, "UTF-8")}")
-            if (code != 200) { ui("Ошибка поиска (HTTP $code)"); return }
-            val names = extractNames(JSONObject(resp))
-            when {
-                names.isEmpty() -> ui("Ничего не найдено")
-                names.size == 1 -> select(names[0])
-                else -> runOnUiThread {
-                    AlertDialog.Builder(this)
-                        .setTitle("Выберите группу")
-                        .setItems(names.toTypedArray()) { _, which -> select(names[which]) }
-                        .show()
-                }
+    // ---------- нумерация пар ----------
+
+    private fun pairNumber(start: String, fallback: Int): Int {
+        val s = start.trim()
+        val idx = bells.indexOf(s)
+        return if (idx >= 0) idx + 1 else fallback
+    }
+
+    private fun renderLessons(pairs: JSONArray) {
+        lessonContainer.removeAllViews()
+        if (pairs.length() == 0) {
+            val b = cardView()
+            val t = TextView(this)
+            t.text = "Приятного\nотдыха!"
+            t.setTextColor(col("#16212C", "#FFFFFF"))
+            t.gravity = Gravity.CENTER
+            t.textSize = 22f
+            t.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            t.setPadding(24, 40, 24, 40)
+            b.addView(t)
+            lessonContainer.addView(b)
+            textStatus.text = "Занятий нет"
+            return
+        }
+        textStatus.text = "${pairs.length()} пар(ы)"
+
+        // сортируем по времени начала, чтобы пары шли по порядку
+        val list = ArrayList<JSONObject>()
+        for (i in 0 until pairs.length()) pairs.optJSONObject(i)?.let { list.add(it) }
+        list.sortBy { it.optString("start", "99:99") }
+
+        var seq = 0
+        for (p in list) {
+            seq++
+            val start = p.optString("start", "")
+            val number = pairNumber(start, seq)
+
+            val numberLabel = TextView(this)
+            numberLabel.text = "$number-я пара"
+            numberLabel.setTextColor(col("#0288D1", "#4FC3F7"))
+            numberLabel.textSize = 12f
+            numberLabel.gravity = Gravity.CENTER
+
+            val mid = LinearLayout(this)
+            mid.orientation = LinearLayout.VERTICAL
+            mid.gravity = Gravity.CENTER
+            mid.addView(numberLabel, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 4 })
+
+            val tName = TextView(this)
+            tName.text = p.optString("subject", "?")
+            tName.setTextColor(col("#16212C", "#FFFFFF"))
+            tName.textSize = 19f
+            tName.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            tName.gravity = Gravity.CENTER
+            mid.addView(tName)
+
+            val teacher = p.optString("teacher", "")
+            if (teacher.isNotBlank()) {
+                val tT = TextView(this)
+                tT.text = teacher
+                tT.setTextColor(col("#3D4F60", "#B0C4D4"))
+                tT.textSize = 15f
+                tT.gravity = Gravity.CENTER
+                mid.addView(tT)
             }
-        } catch (e: Exception) { ui("Сеть недоступна: ${e.message}") }
+            val room = p.optString("room", "")
+            if (room.isNotBlank()) {
+                val tR = TextView(this)
+                tR.text = "аудитория $room"
+                tR.setTextColor(col("#0288D1", "#4FC3F7"))
+                tR.textSize = 13f
+                tR.setPadding(20, 8, 20, 8)
+                tR.setBackgroundResource(chipBgRes())
+                mid.addView(tR, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 14 })
+            }
+
+            val tStart = TextView(this)
+            tStart.text = start
+            tStart.setTextColor(col("#5A6B7A", "#8FA3B5"))
+            tStart.textSize = 14f
+            val tEnd = TextView(this)
+            tEnd.text = p.optString("end", "")
+            tEnd.setTextColor(col("#5A6B7A", "#8FA3B5"))
+            tEnd.textSize = 14f
+
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.addView(tStart)
+            row.addView(mid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(tEnd)
+
+            val card = cardView()
+            card.addView(row)
+            lessonContainer.addView(card,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 20 })
+        }
     }
 
-    private fun select(name: String) {
-        entity = name
-        prefs().edit().putString("entity", name).apply()
-        runOnUiThread { editGroup.setText(name) }
-        refresh()
+    private fun cardView(): LinearLayout {
+        val c = LinearLayout(this)
+        c.orientation = LinearLayout.VERTICAL
+        c.setBackgroundResource(cardBgRes())
+        c.setPadding(28, 26, 28, 26)
+        return c
     }
 
-    private fun ui(msg: String) = runOnUiThread { textStatus.text = msg }
+    // ---------- дежурства ----------
 
-    private fun today(): String =
-        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)
-
-    private fun shiftDate(d: String, days: Int): String {
-        val c = Calendar.getInstance()
-        c.time = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(d)!!
-        c.add(Calendar.DAY_OF_YEAR, days)
-        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(c.time)
-    }
-
-    private fun shift(days: Int) { date = shiftDate(date, days); refresh() }
-
-    private fun human(d: String): String = try {
-        SimpleDateFormat("EEEE, d MMMM", Locale("ru")).format(
-            SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(d)!!
-        )
-    } catch (e: Exception) { d }
-
-    private fun pickDate() {
-        val c = Calendar.getInstance()
-        try { c.time = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date)!! } catch (e: Exception) {}
-        DatePickerDialog(this, { _, y, m, dd ->
-            val cal = Calendar.getInstance(); cal.set(y, m, dd)
-            date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
-            refresh()
-        }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
-    }
-
-    private fun dutyFile(group: String): File {
-        val safe = group.replace(Regex("[^A-Za-z0-9А-Яа-яЁё_-]"), "_")
-        return File(filesDir, "duty_$safe.json")
+    private fun renderDuties() {
+        dutyGroup.text = "Дежурство" + (entity?.let { " · $it" } ?: "")
+        dutyContainer.removeAllViews()
+        val info = cardView()
+        val t = TextView(this)
+        t.text = if (entity == null) "Сначала укажите группу в «Настройках»"
+                 else dutiesText(entity!!)
+        t.setTextColor(col("#16212C", "#FFFFFF"))
+        t.textSize = 16f
+        t.setPadding(0, 10, 0, 10)
+        info.addView(t)
+        dutyContainer.addView(info, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 16 })
     }
 
     private fun dutiesText(group: String): String {
         val f = dutyFile(group)
-        if (!f.exists()) return "Дежурств пока нет.\n\nВыберите дату стрелками и нажмите «+ Дежурный»."
+        if (!f.exists()) return "Списка дежурств пока нет.\n\nНажмите «Настроить список», чтобы добавить дежурного на выбранную дату."
         val sb = StringBuilder()
         try {
             val arr = JSONObject(f.readText()).optJSONArray("duties") ?: JSONArray()
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                sb.append("${o.optString("date", "?")} — ${o.optString("name", "?")}")
-                val note = o.optString("note", "")
-                if (note.isNotBlank()) sb.append(" ($note)")
-                sb.append("\n")
+                sb.append("${o.optString("date", "?")} — ${o.optString("name", "?")}\n")
             }
         } catch (e: Exception) { return "Ошибка чтения дежурств: ${e.message}" }
-        return if (sb.trim().isEmpty()) "Дежурств пока нет.\n\nВыберите дату стрелками и нажмите «+ Дежурный»." else "Дежурства:\n\n$sb"
+        return if (sb.isBlank()) "Списка дежурств пока нет.\n\nНажмите «Настроить список»." else sb.toString()
     }
 
     private fun addDutyDialog() {
-        if (entity == null) { Toast.makeText(this, "Сначала найдите группу", Toast.LENGTH_SHORT).show(); return }
+        if (entity == null) { Toast.makeText(this, "Сначала укажите группу", Toast.LENGTH_SHORT).show(); return }
         val input = EditText(this)
         input.hint = "Фамилия дежурного"
         AlertDialog.Builder(this)
@@ -187,7 +491,7 @@ class MainActivity : Activity() {
                 if (name.isNotEmpty()) {
                     addDuty(name)
                     Toast.makeText(this, "Добавлено", Toast.LENGTH_SHORT).show()
-                    refresh()
+                    renderDuties()
                 }
             }
             .setNegativeButton("Отмена", null)
@@ -206,18 +510,109 @@ class MainActivity : Activity() {
         f.writeText(json.toString())
     }
 
-    private fun httpGet(url: String): Pair<Int, String> {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 10000
-        conn.readTimeout = 15000
-        conn.setRequestProperty("Accept", "application/json")
-        try {
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            return code to text
-        } finally { conn.disconnect() }
+    private fun dutyFile(group: String): File {
+        val safe = group.replace(Regex("[^A-Za-z0-9А-Яа-яЁё_-]"), "_")
+        return File(filesDir, "duty_$safe.json")
     }
+
+    // ---------- избранное и поиск ----------
+
+    private fun renderFavs() {
+        favContainer.removeAllViews()
+        val favs = favs()
+        if (favs.length() == 0) {
+            val t = TextView(this)
+            t.text = "Пока пусто. Найдите группу — и она появится здесь."
+            t.setTextColor(col("#5A6B7A", "#8FA3B5"))
+            favContainer.addView(t)
+            return
+        }
+        for (i in 0 until favs.length()) {
+            val name = favs.optString(i)
+            val card = cardView()
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            val star = TextView(this)
+            star.text = "★"
+            star.setTextColor(col("#0288D1", "#4FC3F7"))
+            star.textSize = 18f
+            star.setPadding(0, 0, 20, 0)
+            val nameView = TextView(this)
+            nameView.text = name
+            nameView.setTextColor(col("#16212C", "#FFFFFF"))
+            nameView.textSize = 17f
+            nameView.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            val del = TextView(this)
+            del.text = "🗑"
+            del.textSize = 16f
+            del.setPadding(20, 0, 0, 0)
+            del.setOnClickListener {
+                val arr = favs()
+                val newArr = JSONArray()
+                for (j in 0 until arr.length()) if (arr.optString(j) != name) newArr.put(arr.optString(j))
+                prefs().edit().putString("favs", newArr.toString()).apply()
+                renderFavs()
+            }
+            card.setOnClickListener { select(name) }
+            row.addView(star)
+            row.addView(nameView)
+            row.addView(del)
+            card.addView(row)
+            favContainer.addView(card, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 })
+        }
+    }
+
+    private fun favs(): JSONArray {
+        return try { JSONArray(prefs().getString("favs", "[]")) } catch (e: Exception) { JSONArray() }
+    }
+
+    private fun resolve(query: String) {
+        try {
+            val (code, resp) = httpGet("$base/resolve?entity_type=$searchType&query=${URLEncoder.encode(query, "UTF-8")}")
+            if (code != 200) { runOnUiThread { textSearchStatus.text = "Ошибка поиска (HTTP $code)" }; return }
+            val names = extractNames(JSONObject(resp))
+            when {
+                names.isEmpty() -> runOnUiThread { textSearchStatus.text = "Ничего не найдено" }
+                names.size == 1 -> select(names[0])
+                else -> runOnUiThread {
+                    AlertDialog.Builder(this)
+                        .setTitle("Выберите")
+                        .setItems(names.toTypedArray()) { _, which -> select(names[which]) }
+                        .show()
+                }
+            }
+        } catch (e: Exception) { runOnUiThread { textSearchStatus.text = "Сеть недоступна: ${e.message}" } }
+    }
+
+    private fun select(name: String) {
+        entity = name
+        val arr = favs()
+        val already = (0 until arr.length()).any { arr.optString(it) == name }
+        if (!already) arr.put(name)
+        prefs().edit().putString("entity", name).putString("favs", arr.toString()).apply()
+        editSettingsGroup.setText(name)
+        refresh()
+        showScreen("home")
+    }
+
+    // ---------- сезонные фразы ----------
+
+    private fun seasonQuote(): String {
+        val month = Calendar.getInstance().get(Calendar.MONTH) + 1
+        val list = when (month) {
+            12, 1, 2 -> winter
+            3, 4, 5 -> spring
+            6, 7, 8 -> summer
+            else -> autumn
+        }
+        val day = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+        return list[day % list.size]
+    }
+
+    // ---------- разбор ответа сервера ----------
 
     private fun extractNames(json: JSONObject): List<String> {
         val out = ArrayList<String>()
@@ -242,35 +637,20 @@ class MainActivity : Activity() {
         return out
     }
 
-    private fun render(json: JSONObject, d: String): String {
-        val cov = json.optJSONObject("coverage")
-        if (cov != null) {
-            when {
-                cov.optInt("entity_not_found", 0) == 1 -> return "Группа не найдена в расписании"
-                cov.optInt("invalid_source", 0) == 1 -> return "Источник расписания не обработан — попробуйте позже"
-                cov.optInt("missing", 0) == 1 -> return "Расписание на эту дату ещё не пришло"
-                cov.optInt("no_lessons", 0) == 1 -> return "Занятий нет (выходной или нет пар)"
-            }
-        }
-        val pairs = findDay(json, d)?.optJSONArray("lessons") ?: findPairs(json)
-        if (pairs == null || pairs.length() == 0) return "На эту дату пар нет или расписание ещё не пришло"
-        val sb = StringBuilder()
+    private fun extractPairs(json: JSONObject, d: String): JSONArray {
+        val result = JSONArray()
+        val pairs = findDay(json, d)?.optJSONArray("lessons") ?: findPairs(json) ?: return result
         for (i in 0 until pairs.length()) {
             val p = pairs.optJSONObject(i) ?: continue
-            val s = p.optString("start_time", p.optString("time_start", ""))
-            val e = p.optString("end_time", p.optString("time_end", ""))
-            val time = if (s.isNotBlank() || e.isNotBlank()) "$s – $e" else "?"
-            val subj = pick(p, listOf("subject", "name", "title", "discipline", "lesson", "course")) ?: "?"
-            val room = pick(p, listOf("room", "audience", "cabinet", "classroom", "place"))
-            val teacher = joinList(p, listOf("teacher", "teachers", "teacher_name", "tutor"))
-            val sub = joinList(p, listOf("subgroup", "subgroups", "group_part"))
-            sb.append("№${i + 1}  $time\n$subj")
-            if (room != null) sb.append("\nкаб. $room")
-            if (teacher != null) sb.append("\n$teacher")
-            if (sub != null) sb.append("\n($sub)")
-            sb.append("\n\n")
+            val item = JSONObject()
+            item.put("start", p.optString("start_time", p.optString("time_start", "")))
+            item.put("end", p.optString("end_time", p.optString("time_end", "")))
+            item.put("subject", pick(p, listOf("subject", "name", "title", "discipline", "lesson", "course")) ?: "?")
+            item.put("room", pick(p, listOf("room", "audience", "cabinet", "classroom", "place")) ?: "")
+            item.put("teacher", joinList(p, listOf("teacher", "teachers", "teacher_name", "tutor")) ?: "")
+            result.put(item)
         }
-        return sb.toString().trimEnd()
+        return result
     }
 
     private fun findDay(json: JSONObject, d: String): JSONObject? {
@@ -323,5 +703,54 @@ class MainActivity : Activity() {
             }
         }
         return null
+    }
+
+    // ---------- даты ----------
+
+    private fun today(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)
+
+    private fun shiftDate(d: String, days: Int): String {
+        val c = Calendar.getInstance()
+        c.time = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(d)!!
+        c.add(Calendar.DAY_OF_YEAR, days)
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(c.time)
+    }
+
+    private fun shift(days: Int) { date = shiftDate(date, days); refresh() }
+
+    private fun human(d: String): String = try {
+        SimpleDateFormat("EEEE, d MMMM", Locale("ru")).format(
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(d)!!
+        )
+    } catch (e: Exception) { d }
+
+    private fun relativeDay(): String {
+        val diff = try {
+            val a = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(today())!!
+            val b = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date)!!
+            ((b.time - a.time) / 86400000L).toInt()
+        } catch (e: Exception) { 0 }
+        return when (diff) {
+            0 -> "Сегодня"
+            1 -> "Завтра"
+            -1 -> "Вчера"
+            else -> human(date)
+        }
+    }
+
+    // ---------- сеть ----------
+
+    private fun httpGet(url: String): Pair<Int, String> {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 10000
+        conn.readTimeout = 15000
+        conn.setRequestProperty("Accept", "application/json")
+        try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            return code to text
+        } finally { conn.disconnect() }
     }
 }
