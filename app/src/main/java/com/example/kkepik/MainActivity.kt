@@ -1192,3 +1192,4 @@ class MainActivity : Activity() {
         }
         return 500 to "Too many redirects"
     }
+}
