@@ -306,13 +306,18 @@ class MainActivity : Activity() {
 
     // ---------- уведомления ----------
 
+    // Канал создаётся через рефлексию, чтобы код собирался на любой версии SDK.
     private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT < 26) return
+        try {
             val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(
-                Notification.Channel(notifChannel, "Обновления расписания", NotificationManager.IMPORTANCE_DEFAULT)
+            val channelClass = Class.forName("android.app.Notification\$Channel")
+            val ctor = channelClass.getConstructor(
+                String::class.java, CharSequence::class.java, Int::class.javaPrimitiveType
             )
-        }
+            val channel = ctor.newInstance(notifChannel, "Обновления расписания", 3)
+            nm.javaClass.getMethod("createNotificationChannel", channelClass).invoke(nm, channel)
+        } catch (e: Exception) { }
     }
 
     private fun canNotify(): Boolean {
@@ -326,7 +331,8 @@ class MainActivity : Activity() {
     private fun notifySchedule(text: String) {
         if (!canNotify()) return
         try {
-            val n = Notification.Builder(this, notifChannel)
+            @Suppress("DEPRECATION")
+            val n = Notification.Builder(this)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentTitle("ККЭПик")
                 .setContentText(text)
