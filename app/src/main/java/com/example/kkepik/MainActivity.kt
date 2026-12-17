@@ -1168,16 +1168,27 @@ class MainActivity : Activity() {
 
     // ---------- сеть ----------
 
-    private fun httpGet(url: String): Pair<Int, String> {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 10000
-        conn.readTimeout = 15000
-        conn.setRequestProperty("Accept", "application/json")
-        try {
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            return code to text
-        } finally { conn.disconnect() }
+      private fun httpGet(url: String): Pair<Int, String> {
+        var target = url
+        for (hop in 0 until 5) {
+            val conn = URL(target).openConnection() as HttpURLConnection
+            conn.connectTimeout = 10000
+            conn.readTimeout = 15000
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("Accept", "application/json")
+            try {
+                val code = conn.responseCode
+                // Google перекидывает запрос на script.googleusercontent.com —
+                // идём за ним сами, стандартный переход здесь не срабатывает
+                if (code in 300..399) {
+                    val loc = conn.getHeaderField("Location") ?: return code to ""
+                    target = loc
+                    continue
+                }
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                return code to text
+            } finally { conn.disconnect() }
+        }
+        return 500 to "Too many redirects"
     }
-}
