@@ -1,12 +1,19 @@
 package com.example.kkepik
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.DatePickerDialog
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -24,10 +31,11 @@ import java.util.Locale
 class MainActivity : Activity() {
 
     private val base = "https://kkepik.rub1kub.ru/api/v2"
+    private val dutyUrl = "https://script.google.com/macros/s/AKfycbxgoXmILJZnQtoUkwSfuYk9wqukZWYDq7OaDx9gW9OGYucE3IA0kNv_6Gefq-RG_Y0eFw/exec"
 
-    // Стандартные времена начала пар (звонки). Пары нумеруются по ним.
+    // Слоты звонков. Если пары в слоте нет — карточка с прочерком.
     private val bells = listOf(
-        "08:00", "09:35", "10:25", "12:05", "13:35", "15:15", "16:55"
+        "08:45", "10:25", "12:05", "13:35", "15:15", "16:55"
     )
 
     private lateinit var rootLayout: LinearLayout
@@ -58,12 +66,15 @@ class MainActivity : Activity() {
     private lateinit var editSettingsGroup: EditText
     private lateinit var btnThemeLight: TextView
     private lateinit var btnThemeDark: TextView
+    private lateinit var btnNotifOn: TextView
+    private lateinit var btnNotifOff: TextView
 
     private var entity: String? = null
     private var date: String = ""
     private var searchType = "group"
     private var isDark = true
     private var currentScreen = "home"
+    private val notifChannel = "schedule_updates"
 
     private val winter = listOf(
         "Зима — время усердия: знание, как снежный ком, растёт с каждой парой",
@@ -100,6 +111,7 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
 
         isDark = prefs().getString("theme", "dark") == "dark"
+        ensureChannel()
 
         rootLayout = findViewById(R.id.rootLayout)
         headerTitle = findViewById(R.id.headerTitle)
@@ -129,6 +141,8 @@ class MainActivity : Activity() {
         editSettingsGroup = findViewById(R.id.editSettingsGroup)
         btnThemeLight = findViewById(R.id.btnThemeLight)
         btnThemeDark = findViewById(R.id.btnThemeDark)
+        btnNotifOn = findViewById(R.id.btnNotifOn)
+        btnNotifOff = findViewById(R.id.btnNotifOff)
 
         entity = prefs().getString("entity", null)
         date = prefs().getString("last_date", null) ?: today()
@@ -156,6 +170,9 @@ class MainActivity : Activity() {
         findViewById<TextView>(R.id.btnPrev).setOnClickListener { shift(-1) }
         findViewById<TextView>(R.id.btnNext).setOnClickListener { shift(1) }
         findViewById<TextView>(R.id.btnToday).setOnClickListener { date = today(); refresh() }
+
+        findViewById<TextView>(R.id.btnGenDuty).setOnClickListener { genDuties() }
+        findViewById<TextView>(R.id.btnStudents).setOnClickListener { showStudentsDialog() }
         findViewById<TextView>(R.id.btnAddDuty).setOnClickListener { addDutyDialog() }
 
         findViewById<TextView>(R.id.btnSaveGroup).setOnClickListener {
@@ -173,6 +190,22 @@ class MainActivity : Activity() {
 
         btnThemeLight.setOnClickListener { setTheme(false) }
         btnThemeDark.setOnClickListener { setTheme(true) }
+
+        btnNotifOn.setOnClickListener {
+            prefs().edit().putString("notif", "on").apply()
+            updateNotifButtons()
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+            }
+            Toast.makeText(this, "Уведомления включены", Toast.LENGTH_SHORT).show()
+        }
+        btnNotifOff.setOnClickListener {
+            prefs().edit().putString("notif", "off").apply()
+            updateNotifButtons()
+            Toast.makeText(this, "Уведомления отключены", Toast.LENGTH_SHORT).show()
+        }
 
         findViewById<TextView>(R.id.btnClearCache).setOnClickListener {
             filesDir.listFiles()?.filter { it.name.startsWith("sched_") }?.forEach { it.delete() }
@@ -222,6 +255,7 @@ class MainActivity : Activity() {
         updateNav(currentScreen)
         setSearchType(searchType)
         updateThemeButtons()
+        updateNotifButtons()
     }
 
     private fun updateThemeButtons() {
@@ -229,6 +263,14 @@ class MainActivity : Activity() {
         btnThemeLight.setTextColor(col("#16212C", "#8FA3B5"))
         btnThemeDark.setBackgroundResource(if (isDark) chipActiveRes() else chipBgRes())
         btnThemeDark.setTextColor(col("#16212C", "#FFFFFF"))
+    }
+
+    private fun updateNotifButtons() {
+        val on = prefs().getString("notif", "on") == "on"
+        btnNotifOn.setBackgroundResource(if (on) chipActiveRes() else chipBgRes())
+        btnNotifOn.setTextColor(col("#16212C", if (on) "#FFFFFF" else "#8FA3B5"))
+        btnNotifOff.setBackgroundResource(if (!on) chipActiveRes() else chipBgRes())
+        btnNotifOff.setTextColor(col("#16212C", if (!on) "#FFFFFF" else "#8FA3B5"))
     }
 
     private fun prefs() = getSharedPreferences("kkepik", MODE_PRIVATE)
@@ -267,6 +309,37 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---------- уведомления ----------
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(
+                Notification.Channel(notifChannel, "Обновления расписания", NotificationManager.IMPORTANCE_DEFAULT)
+            )
+        }
+    }
+
+    private fun canNotify(): Boolean {
+        if (prefs().getString("notif", "on") != "on") return false
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return false
+        return true
+    }
+
+    private fun notifySchedule(text: String) {
+        if (!canNotify()) return
+        try {
+            val n = Notification.Builder(this, notifChannel)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("ККЭПик")
+                .setContentText(text)
+                .setAutoCancel(true)
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(date.hashCode(), n.build())
+        } catch (e: Exception) { }
+    }
+
     // ---------- кэш (офлайн) ----------
 
     private fun cacheFile(ent: String, d: String): File {
@@ -275,7 +348,7 @@ class MainActivity : Activity() {
     }
 
     private fun saveCache(ent: String, d: String, json: String) {
-        try { cacheFile(ent, d).writeText(json) } catch (e: Exception) { /* игнорируем */ }
+        try { cacheFile(ent, d).writeText(json) } catch (e: Exception) { }
     }
 
     private fun readCache(ent: String, d: String): String? {
@@ -302,13 +375,12 @@ class MainActivity : Activity() {
         textStatus.setTextColor(col("#5A6B7A", "#8FA3B5"))
         lessonContainer.removeAllViews()
 
-        // Сразу показываем сохранённую копию, если она есть
         val cached = readCache(ent, date)
         if (cached != null) {
             try {
                 renderLessons(extractPairs(JSONObject(cached), date))
                 textStatus.text = "Сохранённая копия (обновляю…)"
-            } catch (e: Exception) { /* кэш битый — просто грузим заново */ }
+            } catch (e: Exception) { }
         }
 
         Thread {
@@ -323,8 +395,17 @@ class MainActivity : Activity() {
                     return@Thread
                 }
                 saveCache(ent, date, resp)
+                val pairs = extractPairs(JSONObject(resp), date)
+
+                val sig = pairs.toString()
+                val old = prefs().getString("sig_${date}_${ent}", null)
+                if (sig != old && pairs.length() > 0) {
+                    prefs().edit().putString("sig_${date}_${ent}", sig).apply()
+                    notifySchedule("Обновлено расписание на ${human(date)} — ${pairs.length()} пар(ы)")
+                }
+
                 runOnUiThread {
-                    renderLessons(extractPairs(JSONObject(resp), date))
+                    renderLessons(pairs)
                     textStatus.text = "Обновлено"
                 }
             } catch (e: Exception) {
@@ -336,12 +417,25 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    // ---------- нумерация пар ----------
+    // ---------- слоты пар ----------
 
-    private fun pairNumber(start: String, fallback: Int): Int {
-        val s = start.trim()
-        val idx = bells.indexOf(s)
-        return if (idx >= 0) idx + 1 else fallback
+    private fun timeToMinutes(t: String): Int? {
+        val parts = t.trim().split(":")
+        if (parts.size != 2) return null
+        return try { parts[0].trim().toInt() * 60 + parts[1].trim().toInt() } catch (e: Exception) { null }
+    }
+
+    private fun slotOf(start: String): Int {
+        val m = timeToMinutes(start) ?: return -1
+        var best = -1
+        var bestDiff = Int.MAX_VALUE
+        for (i in bells.indices) {
+            val b = timeToMinutes(bells[i]) ?: continue
+            val diff = Math.abs(b - m)
+            if (diff < bestDiff) { bestDiff = diff; best = i }
+        }
+        if (best >= 0 && bestDiff <= 10) return best + 1
+        return bells.count { (timeToMinutes(it) ?: Int.MAX_VALUE) < m } + 1
     }
 
     private fun renderLessons(pairs: JSONArray) {
@@ -360,84 +454,177 @@ class MainActivity : Activity() {
             textStatus.text = "Занятий нет"
             return
         }
-        textStatus.text = "${pairs.length()} пар(ы)"
 
-        // сортируем по времени начала, чтобы пары шли по порядку
-        val list = ArrayList<JSONObject>()
-        for (i in 0 until pairs.length()) pairs.optJSONObject(i)?.let { list.add(it) }
-        list.sortBy { it.optString("start", "99:99") }
-
-        var seq = 0
-        for (p in list) {
-            seq++
-            val start = p.optString("start", "")
-            val number = pairNumber(start, seq)
-
-            val numberLabel = TextView(this)
-            numberLabel.text = "$number-я пара"
-            numberLabel.setTextColor(col("#0288D1", "#4FC3F7"))
-            numberLabel.textSize = 12f
-            numberLabel.gravity = Gravity.CENTER
-
-            val mid = LinearLayout(this)
-            mid.orientation = LinearLayout.VERTICAL
-            mid.gravity = Gravity.CENTER
-            mid.addView(numberLabel, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 4 })
-
-            val tName = TextView(this)
-            tName.text = p.optString("subject", "?")
-            tName.setTextColor(col("#16212C", "#FFFFFF"))
-            tName.textSize = 19f
-            tName.typeface = android.graphics.Typeface.DEFAULT_BOLD
-            tName.gravity = Gravity.CENTER
-            mid.addView(tName)
-
-            val teacher = p.optString("teacher", "")
-            if (teacher.isNotBlank()) {
-                val tT = TextView(this)
-                tT.text = teacher
-                tT.setTextColor(col("#3D4F60", "#B0C4D4"))
-                tT.textSize = 15f
-                tT.gravity = Gravity.CENTER
-                mid.addView(tT)
-            }
-            val room = p.optString("room", "")
-            if (room.isNotBlank()) {
-                val tR = TextView(this)
-                tR.text = "аудитория $room"
-                tR.setTextColor(col("#0288D1", "#4FC3F7"))
-                tR.textSize = 13f
-                tR.setPadding(20, 8, 20, 8)
-                tR.setBackgroundResource(chipBgRes())
-                mid.addView(tR, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 14 })
-            }
-
-            val tStart = TextView(this)
-            tStart.text = start
-            tStart.setTextColor(col("#5A6B7A", "#8FA3B5"))
-            tStart.textSize = 14f
-            val tEnd = TextView(this)
-            tEnd.text = p.optString("end", "")
-            tEnd.setTextColor(col("#5A6B7A", "#8FA3B5"))
-            tEnd.textSize = 14f
-
-            val row = LinearLayout(this)
-            row.orientation = LinearLayout.HORIZONTAL
-            row.gravity = Gravity.CENTER_VERTICAL
-            row.addView(tStart)
-            row.addView(mid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(tEnd)
-
-            val card = cardView()
-            card.addView(row)
-            lessonContainer.addView(card,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 20 })
+        val bySlot = HashMap<Int, MutableList<JSONObject>>()
+        for (i in 0 until pairs.length()) {
+            val p = pairs.optJSONObject(i) ?: continue
+            val s = slotOf(p.optString("start", ""))
+            if (s > 0) bySlot.getOrPut(s) { ArrayList() }.add(p)
         }
+        if (bySlot.isEmpty()) {
+            textStatus.text = "Занятий нет"
+            return
+        }
+        textStatus.text = "${pairs.length()} пар(ы)"
+        val maxSlot = bySlot.keys.max()
+
+        for (slot in 1..maxSlot) {
+            val items = bySlot[slot]
+            if (items == null) {
+                val card = cardView()
+                val lbl = TextView(this)
+                lbl.text = "$slot-я пара"
+                lbl.setTextColor(col("#0288D1", "#4FC3F7"))
+                lbl.textSize = 12f
+                lbl.gravity = Gravity.CENTER
+                card.addView(lbl)
+                val dash = TextView(this)
+                dash.text = "—"
+                dash.setTextColor(col("#5A6B7A", "#8FA3B5"))
+                dash.textSize = 26f
+                dash.gravity = Gravity.CENTER
+                dash.setPadding(0, 8, 0, 8)
+                card.addView(dash)
+                lessonContainer.addView(card, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 20 })
+                continue
+            }
+            if (items.size == 1) {
+                addLessonCard(slot, items[0], null)
+            } else {
+                addSubgroupCard(slot, items)
+            }
+        }
+    }
+
+    private fun lessonColumn(p: JSONObject, label: String?): View {
+        val colLay = LinearLayout(this)
+        colLay.orientation = LinearLayout.VERTICAL
+        colLay.gravity = Gravity.CENTER
+        if (label != null) {
+            val tSub = TextView(this)
+            tSub.text = label
+            tSub.setTextColor(col("#0288D1", "#4FC3F7"))
+            tSub.textSize = 12f
+            tSub.gravity = Gravity.CENTER
+            colLay.addView(tSub)
+        }
+        val tName = TextView(this)
+        tName.text = p.optString("subject", "?")
+        tName.setTextColor(col("#16212C", "#FFFFFF"))
+        tName.textSize = 16f
+        tName.typeface = android.graphics.Typeface.DEFAULT_BOLD
+        tName.gravity = Gravity.CENTER
+        colLay.addView(tName)
+        val teacher = p.optString("teacher", "")
+        if (teacher.isNotBlank() && teacher != "null") {
+            val tT = TextView(this)
+            tT.text = teacher
+            tT.setTextColor(col("#3D4F60", "#B0C4D4"))
+            tT.textSize = 14f
+            tT.gravity = Gravity.CENTER
+            colLay.addView(tT)
+        }
+        val room = p.optString("room", "")
+        if (room.isNotBlank() && room != "null") {
+            val tR = TextView(this)
+            tR.text = "ауд. $room"
+            tR.setTextColor(col("#0288D1", "#4FC3F7"))
+            tR.textSize = 12f
+            tR.setPadding(16, 6, 16, 6)
+            tR.setBackgroundResource(chipBgRes())
+            colLay.addView(tR, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 })
+        }
+        return colLay
+    }
+
+    private fun addLessonCard(slot: Int, p: JSONObject, subgroupLabel: String?) {
+        val lbl = TextView(this)
+        lbl.text = "$slot-я пара"
+        lbl.setTextColor(col("#0288D1", "#4FC3F7"))
+        lbl.textSize = 12f
+        lbl.gravity = Gravity.CENTER
+
+        val tStart = TextView(this)
+        tStart.text = p.optString("start", "")
+        tStart.setTextColor(col("#5A6B7A", "#8FA3B5"))
+        tStart.textSize = 14f
+        val tEnd = TextView(this)
+        tEnd.text = p.optString("end", "")
+        tEnd.setTextColor(col("#5A6B7A", "#8FA3B5"))
+        tEnd.textSize = 14f
+
+        val body = LinearLayout(this)
+        body.orientation = LinearLayout.HORIZONTAL
+        body.gravity = Gravity.CENTER_VERTICAL
+        body.addView(tStart)
+        body.addView(lessonColumn(p, subgroupLabel),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        body.addView(tEnd)
+
+        val card = cardView()
+        card.addView(lbl, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 4 })
+        card.addView(body)
+        lessonContainer.addView(card, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 20 })
+    }
+
+    // Две подгруппы в одной карточке: первая справа, вторая слева.
+    // Время общее, у каждой половины — свой преподаватель и аудитория.
+    private fun addSubgroupCard(slot: Int, items: List<JSONObject>) {
+        val lbl = TextView(this)
+        lbl.text = "$slot-я пара"
+        lbl.setTextColor(col("#0288D1", "#4FC3F7"))
+        lbl.textSize = 12f
+        lbl.gravity = Gravity.CENTER
+
+        val tStart = TextView(this)
+        tStart.text = items[0].optString("start", "")
+        tStart.setTextColor(col("#5A6B7A", "#8FA3B5"))
+        tStart.textSize = 14f
+        val tEnd = TextView(this)
+        tEnd.text = items[0].optString("end", "")
+        tEnd.setTextColor(col("#5A6B7A", "#8FA3B5"))
+        tEnd.textSize = 14f
+
+        val body = LinearLayout(this)
+        body.orientation = LinearLayout.HORIZONTAL
+        body.gravity = Gravity.CENTER_VERTICAL
+        body.addView(tStart)
+
+        val cols = LinearLayout(this)
+        cols.orientation = LinearLayout.HORIZONTAL
+        cols.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+
+        val ordered = items.asReversed()
+        for (i in ordered.indices) {
+            if (i > 0) {
+                val divider = View(this)
+                divider.layoutParams = LinearLayout.LayoutParams(2, ViewGroup.LayoutParams.MATCH_PARENT)
+                divider.setBackgroundColor(col("#E4EBF2", "#2A3A48"))
+                cols.addView(divider)
+            }
+            val originalIndex = items.size - 1 - i
+            val label = items[originalIndex].optString("subgroup", "")
+                .ifBlank { "Группа ${originalIndex + 1}" }
+            cols.addView(lessonColumn(ordered[i], label),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        body.addView(cols)
+        body.addView(tEnd)
+
+        val card = cardView()
+        card.addView(lbl, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 4 })
+        card.addView(body)
+        lessonContainer.addView(card, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 20 })
     }
 
     private fun cardView(): LinearLayout {
@@ -448,15 +635,40 @@ class MainActivity : Activity() {
         return c
     }
 
-    // ---------- дежурства ----------
+    // ---------- дежурства (общие, через Google Таблицу) ----------
 
     private fun renderDuties() {
         dutyGroup.text = "Дежурство" + (entity?.let { " · $it" } ?: "")
         dutyContainer.removeAllViews()
+        val group = entity
+        if (group == null) {
+            showDutyMessage("Сначала укажите группу в «Настройках»")
+            return
+        }
+        showDutyMessage("Загружаю дежурства…")
+        Thread {
+            try {
+                val (code, resp) = httpGet("$dutyUrl?action=list&group=${URLEncoder.encode(group, "UTF-8")}")
+                if (code == 200) {
+                    val json = JSONObject(resp)
+                    val arr = json.optJSONArray("results") ?: JSONArray()
+                    val reactions = json.optJSONArray("reactions") ?: JSONArray()
+                    try { dutyFile(group).writeText(JSONObject().put("duties", arr).toString()) } catch (e: Exception) { }
+                    runOnUiThread { drawDuties(arr, reactions, false) }
+                } else {
+                    runOnUiThread { drawDuties(cachedDuties(group), JSONArray(), true) }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { drawDuties(cachedDuties(group), JSONArray(), true) }
+            }
+        }.start()
+    }
+
+    private fun showDutyMessage(text: String) {
+        dutyContainer.removeAllViews()
         val info = cardView()
         val t = TextView(this)
-        t.text = if (entity == null) "Сначала укажите группу в «Настройках»"
-                 else dutiesText(entity!!)
+        t.text = text
         t.setTextColor(col("#16212C", "#FFFFFF"))
         t.textSize = 16f
         t.setPadding(0, 10, 0, 10)
@@ -465,49 +677,300 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 16 })
     }
 
-    private fun dutiesText(group: String): String {
+    private fun cachedDuties(group: String): JSONArray {
         val f = dutyFile(group)
-        if (!f.exists()) return "Списка дежурств пока нет.\n\nНажмите «Настроить список», чтобы добавить дежурного на выбранную дату."
-        val sb = StringBuilder()
-        try {
-            val arr = JSONObject(f.readText()).optJSONArray("duties") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                sb.append("${o.optString("date", "?")} — ${o.optString("name", "?")}\n")
-            }
-        } catch (e: Exception) { return "Ошибка чтения дежурств: ${e.message}" }
-        return if (sb.isBlank()) "Списка дежурств пока нет.\n\nНажмите «Настроить список»." else sb.toString()
+        if (!f.exists()) return JSONArray()
+        return try { JSONObject(f.readText()).optJSONArray("duties") ?: JSONArray() } catch (e: Exception) { JSONArray() }
     }
 
-    private fun addDutyDialog() {
-        if (entity == null) { Toast.makeText(this, "Сначала укажите группу", Toast.LENGTH_SHORT).show(); return }
-        val input = EditText(this)
-        input.hint = "Фамилия дежурного"
+    private fun drawDuties(arr: JSONArray, reactions: JSONArray, offline: Boolean) {
+        dutyContainer.removeAllViews()
+        if (offline) {
+            val w = TextView(this)
+            w.text = "Нет сети — показана сохранённая копия"
+            w.setTextColor(col("#B26A00", "#FFA000"))
+            w.textSize = 13f
+            w.setPadding(0, 0, 0, 10)
+            dutyContainer.addView(w)
+        }
+        if (arr.length() == 0) {
+            showDutyMessage(if (offline) "Сохранённых дежурств нет.\n\nПодключите интернет — список подтянется из общей таблицы."
+                            else "Дежурств пока нет.\n\nВпишите группу в «Списке группы» и нажмите «Составить».")
+            return
+        }
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val d = o.optString("date", "?")
+            val n = o.optString("name", "?")
+            val card = cardView()
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            val tDate = TextView(this)
+            tDate.text = human(d)
+            tDate.setTextColor(col("#0288D1", "#4FC3F7"))
+            tDate.textSize = 14f
+            val tName = TextView(this)
+            tName.text = n
+            tName.setTextColor(col("#16212C", "#FFFFFF"))
+            tName.textSize = 17f
+            tName.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            tName.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            tName.setPadding(16, 0, 0, 0)
+            val skip = TextView(this)
+            skip.text = "🚫"
+            skip.textSize = 16f
+            skip.setPadding(10, 0, 10, 0)
+            skip.setOnClickListener { markSkip(entity ?: return@setOnClickListener, d, n) }
+            val del = TextView(this)
+            del.text = "🗑"
+            del.textSize = 16f
+            del.setPadding(10, 0, 0, 0)
+            del.setOnClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle("Убрать дежурство?")
+                    .setMessage("$n — ${human(d)}")
+                    .setPositiveButton("Убрать") { _, _ ->
+                        Thread {
+                            try {
+                                httpGet("$dutyUrl?action=delete&group=${URLEncoder.encode(entity ?: "", "UTF-8")}&date=${URLEncoder.encode(d, "UTF-8")}&name=${URLEncoder.encode(n, "UTF-8")}")
+                            } catch (e: Exception) { }
+                            runOnUiThread { renderDuties() }
+                        }.start()
+                    }
+                    .setNegativeButton("Отмена", null)
+                    .show()
+            }
+            row.addView(tDate)
+            row.addView(tName)
+            row.addView(skip)
+            row.addView(del)
+            card.addView(row)
+
+            // реакции: видно всем, ставит любой из группы
+            val emojiRow = TextView(this)
+            emojiRow.text = reactionString(d, n, reactions)
+            emojiRow.setTextColor(col("#5A6B7A", "#8FA3B5"))
+            emojiRow.textSize = 14f
+            emojiRow.setPadding(0, 10, 0, 0)
+            emojiRow.setOnClickListener { chooseEmoji(d, n) }
+            card.addView(emojiRow)
+
+            dutyContainer.addView(card, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 })
+        }
+    }
+
+    private fun reactionString(d: String, n: String, reactions: JSONArray): String {
+        val parts = ArrayList<String>()
+        for (i in 0 until reactions.length()) {
+            val o = reactions.optJSONObject(i) ?: continue
+            if (o.optString("date") == d && o.optString("name") == n) {
+                parts.add(o.optString("emoji") + " " + o.optInt("count"))
+            }
+        }
+        return if (parts.isEmpty()) "＋ реакция" else parts.joinToString("   ")
+    }
+
+    private fun chooseEmoji(d: String, n: String) {
+        val group = entity ?: return
+        val emojis = listOf("🔥", "👍", "😂", "😮", "❤️", "👀")
         AlertDialog.Builder(this)
-            .setTitle("Дежурный на ${human(date)}")
-            .setView(input)
-            .setPositiveButton("Добавить") { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isNotEmpty()) {
-                    addDuty(name)
-                    Toast.makeText(this, "Добавлено", Toast.LENGTH_SHORT).show()
-                    renderDuties()
-                }
+            .setTitle("Реакция на: $n")
+            .setItems(emojis.toTypedArray()) { _, which ->
+                reactToDuty(group, d, n, emojis[which])
             }
             .setNegativeButton("Отмена", null)
             .show()
     }
 
-    private fun addDuty(name: String) {
-        val f = dutyFile(entity!!)
-        val json = if (f.exists()) try { JSONObject(f.readText()) } catch (e: Exception) { JSONObject() } else JSONObject()
-        val arr = json.optJSONArray("duties") ?: JSONArray()
-        val item = JSONObject()
-        item.put("date", date)
-        item.put("name", name)
-        arr.put(item)
-        json.put("duties", arr)
-        f.writeText(json.toString())
+    private fun reactToDuty(group: String, d: String, n: String, emoji: String) {
+        Thread {
+            try {
+                httpGet("$dutyUrl?action=react&group=${URLEncoder.encode(group, "UTF-8")}&date=${URLEncoder.encode(d, "UTF-8")}&name=${URLEncoder.encode(n, "UTF-8")}&emoji=${URLEncoder.encode(emoji, "UTF-8")}")
+            } catch (e: Exception) { }
+            runOnUiThread { renderDuties() }
+        }.start()
+    }
+
+    // «Человек не придёт» — отметка в таблице и перестройка расписания
+    private fun markSkip(group: String, d: String, n: String) {
+        AlertDialog.Builder(this)
+            .setTitle("$n не придёт ${human(d)}?")
+            .setMessage("Расписание дежурств будет перестроено без него.")
+            .setPositiveButton("Да") { _, _ ->
+                Thread {
+                    try {
+                        httpGet("$dutyUrl?action=skip&group=${URLEncoder.encode(group, "UTF-8")}&date=${URLEncoder.encode(d, "UTF-8")}&name=${URLEncoder.encode(n, "UTF-8")}")
+                    } catch (e: Exception) { }
+                    runOnUiThread {
+                        Toast.makeText(this, "Расписание перестроено", Toast.LENGTH_SHORT).show()
+                        renderDuties()
+                    }
+                }.start()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    // Автосоставление расписания на месяц
+    private fun genDuties() {
+        val group = entity
+        if (group == null) { Toast.makeText(this, "Сначала укажите группу", Toast.LENGTH_SHORT).show(); return }
+        AlertDialog.Builder(this)
+            .setTitle("Составить расписание?")
+            .setMessage("На ближайший месяц будет создано по 2 дежурных в день, кроме воскресенья. Будущие записи группы заменятся новыми.")
+            .setPositiveButton("Составить") { _, _ ->
+                Thread {
+                    try {
+                        httpGet("$dutyUrl?action=gen&group=${URLEncoder.encode(group, "UTF-8")}")
+                        runOnUiThread {
+                            Toast.makeText(this, "Расписание составлено", Toast.LENGTH_SHORT).show()
+                            renderDuties()
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread { Toast.makeText(this, "Нет сети — не получилось", Toast.LENGTH_SHORT).show() }
+                    }
+                }.start()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    // Список группы: добавить/убрать студентов
+    private fun showStudentsDialog() {
+        val group = entity
+        if (group == null) { Toast.makeText(this, "Сначала укажите группу", Toast.LENGTH_SHORT).show(); return }
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(40, 20, 40, 10)
+        AlertDialog.Builder(this)
+            .setTitle("Список группы")
+            .setView(box)
+            .setPositiveButton("Готово", null)
+            .show()
+        fillStudentsBox(box, group)
+    }
+
+    private fun fillStudentsBox(box: LinearLayout, group: String) {
+        box.removeAllViews()
+        val status = TextView(this)
+        status.text = "Загружаю…"
+        status.setTextColor(col("#5A6B7A", "#8FA3B5"))
+        box.addView(status)
+
+        Thread {
+            var names: List<String> = emptyList()
+            var error: String? = null
+            try {
+                val (code, resp) = httpGet("$dutyUrl?action=students&group=${URLEncoder.encode(group, "UTF-8")}")
+                if (code == 200) {
+                    val arr = JSONObject(resp).optJSONArray("results") ?: JSONArray()
+                    names = (0 until arr.length()).map { arr.optString(it) }
+                } else error = "Ошибка сервера (HTTP $code)"
+            } catch (e: Exception) { error = "Нет сети" }
+            runOnUiThread {
+                box.removeAllViews()
+                if (error != null) {
+                    val t = TextView(this)
+                    t.text = error
+                    t.setTextColor(col("#C62828", "#FF8A80"))
+                    box.addView(t)
+                    return@runOnUiThread
+                }
+                if (names.isEmpty()) {
+                    val t = TextView(this)
+                    t.text = "Пока никого нет — добавьте первого."
+                    t.setTextColor(col("#5A6B7A", "#8FA3B5"))
+                    box.addView(t)
+                }
+                for (name in names) {
+                    val row = LinearLayout(this)
+                    row.orientation = LinearLayout.HORIZONTAL
+                    row.gravity = Gravity.CENTER_VERTICAL
+                    val tv = TextView(this)
+                    tv.text = name
+                    tv.setTextColor(col("#16212C", "#FFFFFF"))
+                    tv.textSize = 16f
+                    tv.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    val del = TextView(this)
+                    del.text = "🗑"
+                    del.textSize = 16f
+                    del.setPadding(20, 8, 0, 8)
+                    del.setOnClickListener {
+                        Thread {
+                            try {
+                                httpGet("$dutyUrl?action=delstudent&group=${URLEncoder.encode(group, "UTF-8")}&name=${URLEncoder.encode(name, "UTF-8")}")
+                            } catch (e: Exception) { }
+                            runOnUiThread { fillStudentsBox(box, group) }
+                        }.start()
+                    }
+                    row.addView(tv)
+                    row.addView(del)
+                    box.addView(row)
+                }
+                val input = EditText(this)
+                input.hint = "Фамилия студента"
+                box.addView(input, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 16 })
+                val add = Button(this)
+                add.text = "Добавить в группу"
+                add.setOnClickListener {
+                    val nm = input.text.toString().trim()
+                    if (nm.isEmpty()) { Toast.makeText(this, "Введите фамилию", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+                    Thread {
+                        try {
+                            httpGet("$dutyUrl?action=addstudent&group=${URLEncoder.encode(group, "UTF-8")}&name=${URLEncoder.encode(nm, "UTF-8")}")
+                        } catch (e: Exception) { }
+                        runOnUiThread { fillStudentsBox(box, group) }
+                    }.start()
+                }
+                box.addView(add, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8 })
+            }
+        }.start()
+    }
+
+    // Ручное назначение на дату
+    private fun addDutyDialog() {
+        val group = entity
+        if (group == null) { Toast.makeText(this, "Сначала укажите группу", Toast.LENGTH_SHORT).show(); return }
+        val cal = Calendar.getInstance()
+        DatePickerDialog(this, { _, y, m, d ->
+            val dateStr = String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d)
+            val input = EditText(this)
+            input.hint = "Фамилия дежурного"
+            AlertDialog.Builder(this)
+                .setTitle("Дежурный на ${human(dateStr)}")
+                .setView(input)
+                .setPositiveButton("Добавить") { _, _ ->
+                    val name = input.text.toString().trim()
+                    if (name.isEmpty()) {
+                        Toast.makeText(this, "Введите фамилию", Toast.LENGTH_SHORT).show()
+                        return@setPositiveButton
+                    }
+                    Thread {
+                        try {
+                            val (code, _) = httpGet("$dutyUrl?action=add&group=${URLEncoder.encode(group, "UTF-8")}&date=${URLEncoder.encode(dateStr, "UTF-8")}&name=${URLEncoder.encode(name, "UTF-8")}")
+                            runOnUiThread {
+                                if (code == 200) {
+                                    Toast.makeText(this, "Дежурный добавлен в общую таблицу", Toast.LENGTH_SHORT).show()
+                                    renderDuties()
+                                } else Toast.makeText(this, "Ошибка сервера (HTTP $code)", Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (e: Exception) {
+                            runOnUiThread { Toast.makeText(this, "Нет сети — дежурный не добавлен", Toast.LENGTH_SHORT).show() }
+                        }
+                    }.start()
+                }
+                .setNegativeButton("Отмена", null)
+                .show()
+        },
+        cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).apply {
+            datePicker.minDate = System.currentTimeMillis() - 86400000L
+            datePicker.maxDate = System.currentTimeMillis() + 31L * 86400000L
+        }.show()
     }
 
     private fun dutyFile(group: String): File {
@@ -648,6 +1111,7 @@ class MainActivity : Activity() {
             item.put("subject", pick(p, listOf("subject", "name", "title", "discipline", "lesson", "course")) ?: "?")
             item.put("room", pick(p, listOf("room", "audience", "cabinet", "classroom", "place")) ?: "")
             item.put("teacher", joinList(p, listOf("teacher", "teachers", "teacher_name", "tutor")) ?: "")
+            item.put("subgroup", pick(p, listOf("subgroup", "sub_group", "podgroup", "group_name")) ?: "")
             result.put(item)
         }
         return result
@@ -678,7 +1142,7 @@ class MainActivity : Activity() {
     private fun pick(obj: JSONObject, keys: List<String>): String? {
         for (k in keys) {
             val v = obj.opt(k)
-            if (v != null && v.toString().isNotBlank()) return v.toString()
+            if (v != null && v.toString().isNotBlank() && v.toString() != "null") return v.toString()
         }
         return null
     }
@@ -699,7 +1163,7 @@ class MainActivity : Activity() {
                     val joined = parts.filter { it.isNotBlank() }.joinToString(", ")
                     if (joined.isNotBlank()) return joined
                 }
-                else -> if (v.toString().isNotBlank() && v.toString() != "[]") return v.toString()
+                else -> if (v.toString().isNotBlank() && v.toString() != "null" && v.toString() != "[]") return v.toString()
             }
         }
         return null
